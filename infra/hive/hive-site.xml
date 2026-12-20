@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<configuration>
+  <!-- 메타스토어: 테이블 정의(스키마, 위치, 파티션)를 Postgres에 저장 -->
+  <property><name>javax.jdo.option.ConnectionURL</name><value>jdbc:postgresql://metastore-db:5432/metastore</value></property>
+  <property><name>javax.jdo.option.ConnectionDriverName</name><value>org.postgresql.Driver</value></property>
+  <property><name>javax.jdo.option.ConnectionUserName</name><value>hive</value></property>
+  <property><name>javax.jdo.option.ConnectionPassword</name><value>hive</value></property>
+  <property><name>hive.metastore.uris</name><value>thrift://hive-metastore:9083</value></property>
+  <property><name>hive.metastore.warehouse.dir</name><value>hdfs://namenode:8020/user/hive/warehouse</value></property>
+  <property><name>metastore.warehouse.dir</name><value>hdfs://namenode:8020/user/hive/warehouse</value></property>
+  <property><name>hive.metastore.event.db.notification.api.auth</name><value>false</value></property>
+  <!-- HiveServer2: Tez 엔진을 컨테이너 안에서 로컬 모드로 실행 (YARN 없이도 동작) -->
+  <property><name>hive.execution.engine</name><value>tez</value></property>
+  <property><name>tez.local.mode</name><value>true</value></property>
+  <property><name>hive.tez.container.size</name><value>1024</value></property>
+  <property><name>hive.exec.scratchdir</name><value>file:///tmp/hive-scratch</value></property>
+  <property><name>tez.staging-dir</name><value>file:///tmp/tez-staging</value></property>
+  <property><name>hive.server2.enable.doAs</name><value>false</value></property>
+</configuration>

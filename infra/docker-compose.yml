@@ -1,0 +1,204 @@
+# 실습 환경: HDFS + YARN + Hive Metastore + (HiveServer2) + Spark + Trino
+# 프로필로 필요한 것만 켭니다. 자세한 사용법은 ../modules/00-setup 참고.
+#   기본(항상):  namenode, datanode, metastore-db, hive-metastore
+#   --profile yarn   : resourcemanager, nodemanager      (모듈 01)
+#   --profile multi  : datanode-2 (복제 실습)            (모듈 01)
+#   --profile hive   : hiveserver2                       (모듈 02)
+#   --profile spark  : spark-master, spark-worker x2, spark-history (모듈 03~05, 08)
+#   --profile trino  : trino                             (모듈 06, 08)
+
+name: bigdatalab
+
+x-hadoop: &hadoop
+  image: apache/hadoop:3.4.1
+  env_file: ./hadoop/hadoop.env
+  networks: [lab]
+
+services:
+  # ---------- HDFS: 분산 파일 저장소 ----------
+  namenode:
+    <<: *hadoop
+    hostname: namenode
+    # 볼륨 권한을 맞추고, 처음 한 번만 HDFS를 포맷한 뒤 NameNode 실행
+    command:
+      - bash
+      - -c
+      - >-
+        sudo chown -R hadoop:users /hadoop &&
+        ([ -d /hadoop/dfs/name/current ] || hdfs namenode -format -force -nonInteractive) &&
+        exec hdfs namenode
+    ports: ["9870:9870"]          # NameNode 웹 UI
+    volumes:
+      - namenode:/hadoop
+      - ../data:/data             # 로컬 data/ 폴더를 컨테이너 /data로
+    healthcheck:
+      test: ["CMD", "hdfs", "dfsadmin", "-safemode", "get"]
+      interval: 10s
+      retries: 20
+
+  datanode:
+    <<: *hadoop
+    hostname: datanode
+    command: ["bash", "-c", "sudo chown -R hadoop:users /hadoop && exec hdfs datanode"]
+    ports: ["9864:9864"]          # DataNode 웹 UI
+    volumes:
+      - datanode:/hadoop
+    depends_on: [namenode]
+
+  # 두 번째 데이터노드 (모듈 01 복제 실습용): --profile multi
+  datanode-2:
+    <<: *hadoop
+    profiles: ["multi"]
+    hostname: datanode-2
+    command: ["bash", "-c", "sudo chown -R hadoop:users /hadoop && exec hdfs datanode"]
+    volumes:
+      - datanode-2:/hadoop
+    depends_on: [namenode]
+
+  # 처음 띄울 때 HDFS에 실습용 폴더를 만들고 끝나는 1회성 컨테이너
+  hdfs-init:
+    <<: *hadoop
+    command:
+      - bash
+      - -c
+      - >-
+        hdfs dfs -mkdir -p /spark-logs /user/hive/warehouse /user/iceberg/warehouse /raw /tmp &&
+        hdfs dfs -chmod -R 777 /spark-logs /user /raw /tmp &&
+        echo "HDFS 폴더 준비 완료"
+    restart: "no"
+    depends_on:
+      namenode: {condition: service_healthy}
+
+  # ---------- YARN: 클러스터 자원 관리 ----------
+  resourcemanager:
+    <<: *hadoop
+    profiles: ["yarn"]
+    hostname: resourcemanager
+    command: ["yarn", "resourcemanager"]
+    ports: ["8088:8088"]          # YARN 웹 UI
+    depends_on: [namenode]
+
+  nodemanager:
+    <<: *hadoop
+    profiles: ["yarn"]
+    hostname: nodemanager
+    command: ["yarn", "nodemanager"]
+    ports: ["8042:8042"]
+    depends_on: [resourcemanager]
+
+  # ---------- Hive Metastore: 테이블 정의 저장소 ----------
+  metastore-db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: metastore
+      POSTGRES_USER: hive
+      POSTGRES_PASSWORD: hive
+    volumes: [metastore-db:/var/lib/postgresql/data]
+    networks: [lab]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hive -d metastore"]
+      interval: 5s
+      retries: 20
+
+  hive-metastore:
+    build: ./hive
+    image: bigdata-lab/hive:3.1.3
+    hostname: hive-metastore
+    environment:
+      SERVICE_NAME: metastore
+      DB_DRIVER: postgres
+      HIVE_CUSTOM_CONF_DIR: /hive-conf
+    volumes: [./hive:/hive-conf:ro]
+    ports: ["9083:9083"]
+    networks: [lab]
+    depends_on:
+      metastore-db: {condition: service_healthy}
+      namenode: {condition: service_healthy}
+
+  # ---------- HiveServer2: Hive SQL 실행 (beeline) ----------
+  hiveserver2:
+    image: bigdata-lab/hive:3.1.3
+    profiles: ["hive"]
+    hostname: hiveserver2
+    environment:
+      SERVICE_NAME: hiveserver2
+      HIVE_CUSTOM_CONF_DIR: /hive-conf
+      SERVICE_OPTS: "-Xmx1G"
+    volumes:
+      - ./hive:/hive-conf:ro
+      - ../data:/data
+      - ../modules:/modules:ro
+    ports: ["10000:10000", "10002:10002"]   # JDBC, HiveServer2 웹 UI
+    networks: [lab]
+    depends_on: [hive-metastore]
+
+  # ---------- Spark: 분산 처리 엔진 (standalone 클러스터) ----------
+  spark-master:
+    build: ./spark
+    image: bigdata-lab/spark:3.5.6
+    profiles: ["spark"]
+    hostname: spark-master
+    command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.master.Master"]
+    ports: ["8080:8080", "4040:4040"]       # Master UI, 실행 중인 앱 UI
+    volumes: &spark-vols
+      - ./spark/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
+      - ./spark/log4j2.properties:/opt/spark/conf/log4j2.properties:ro
+      - ./hive/hive-site.xml:/opt/spark/conf/hive-site.xml:ro
+      - ../data:/data
+      - ../modules:/modules
+      - ../project:/project
+    networks: [lab]
+    depends_on: [hive-metastore]
+
+  spark-worker-1: &spark-worker
+    image: bigdata-lab/spark:3.5.6
+    profiles: ["spark"]
+    command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.worker.Worker", "spark://spark-master:7077"]
+    environment:
+      SPARK_WORKER_MEMORY: 2g
+      SPARK_WORKER_CORES: "2"
+    volumes: *spark-vols
+    networks: [lab]
+    depends_on: [spark-master]
+
+  spark-worker-2:
+    <<: *spark-worker
+
+  spark-history:
+    image: bigdata-lab/spark:3.5.6
+    profiles: ["spark"]
+    command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.history.HistoryServer"]
+    ports: ["18080:18080"]                  # 끝난 앱의 실행 기록 UI
+    volumes: *spark-vols
+    networks: [lab]
+    restart: on-failure
+    depends_on:
+      spark-master: {condition: service_started}
+      hdfs-init: {condition: service_completed_successfully}
+
+  # ---------- Trino: 대화형 MPP SQL 엔진 ----------
+  trino:
+    image: trinodb/trino:476
+    profiles: ["trino"]
+    hostname: trino
+    ports: ["8081:8080"]                    # Trino 웹 UI (Spark UI와 겹치지 않게 8081)
+    volumes:
+      - ./trino/config.properties:/etc/trino/config.properties:ro
+      - ./trino/jvm.config:/etc/trino/jvm.config:ro
+      - ./trino/catalog:/etc/trino/catalog:ro
+      - ./hive/core-site.xml:/etc/trino/hadoop/core-site.xml:ro
+      - ../modules:/modules:ro
+      - ../project:/project:ro
+    networks: [lab]
+    depends_on: [hive-metastore]
+
+networks:
+  lab:
+    # 이름에 밑줄(_)이 들어가면 Hive가 호스트명을 거부해서 직접 지정
+    name: bigdatalab
+
+volumes:
+  namenode: {}
+  datanode: {}
+  datanode-2: {}
+  metastore-db: {}

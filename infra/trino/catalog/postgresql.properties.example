@@ -1,0 +1,7 @@
+# 모듈 06 도전 과제 3: 파일 이름을 postgresql.properties 로 바꾸고 trino 재시작
+connector.name=postgresql
+connection-url=jdbc:postgresql://metastore-db:5432/metastore
+connection-user=hive
+connection-password=hive
+# 메타스토어 테이블명이 대문자(TBLS)라서 대소문자 무시 매칭 필요
+case-insensitive-name-matching=true
