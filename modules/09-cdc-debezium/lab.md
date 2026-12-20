@@ -1,6 +1,6 @@
 # 09. 실습: Postgres → Debezium → Kafka → Spark → Iceberg
 
-준비
+준비 (모듈 00만 끝냈으면 바로 할 수 있습니다. 01~07과 독립적)
 ```bash
 cd ~/bigdata-lab/infra
 docker compose --profile spark build              # Kafka 연동 jar 가 추가돼서 한 번 다시 빌드
