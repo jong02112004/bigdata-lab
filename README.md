@@ -4,7 +4,7 @@ BigQuery·dbt·Airflow 로 데이터 일을 해 온 사람이 **Hadoop Ecosystem
 모든 실습은 내 PC의 Docker 위에서 **무료로** 돌아갑니다.
 
 > 목표: 대형 서비스 데이터 직무 공고의 우대사항
-> "대규모 병렬 처리 엔진(Trino, Impala, Hive, SparkSQL) 활용", "Hadoop Ecosystem 데이터 업무", "대용량 데이터 처리"
+> "대규모 병렬 처리 엔진(Trino, Impala, Hive, SparkSQL) 활용", "Hadoop Ecosystem 데이터 업무", "대용량 데이터 처리", "CDC(Debezium) 파이프라인"
 > 를 **개념 설명 + 직접 돌려 본 결과 + 튜닝 전후 숫자** 로 말할 수 있게 되는 것.
 
 ## 진행 방법
@@ -29,6 +29,7 @@ BigQuery·dbt·Airflow 로 데이터 일을 해 온 사람이 **Hadoop Ecosystem
 | 2주 | [05 Iceberg](modules/05-iceberg/) | 테이블 포맷, 스냅샷·타임트래블, MERGE, compaction | 3h |
 | 2주 | [06 Trino](modules/06-trino/) | MPP 구조, 커넥터, EXPLAIN ANALYZE, Spark와 언제 무엇을 | 3h |
 | 2주 | [07 증분·백필](modules/07-incremental-backfill/) | 날짜 파티션 단위 멱등 적재, 백필, 적재 로그 | 3h |
+| 2주 | [09 CDC (Debezium)](modules/09-cdc-debezium/) | Postgres → Debezium → Kafka → Spark 스트리밍 → Iceberg MERGE | 3h |
 | 3주 | [08 캡스톤](modules/08-capstone/) | 커머스 이벤트 마트 파이프라인 + BigQuery 비교 + 회고 글 | 2주 |
 
 공통 자료: [GCP ↔ Hadoop 용어 대응표](docs/glossary.md) · [면접 질문 모음](docs/interview-questions.md)
@@ -43,6 +44,7 @@ BigQuery·dbt·Airflow 로 데이터 일을 해 온 사람이 **Hadoop Ecosystem
 - [ ] 05 Iceberg
 - [ ] 06 Trino
 - [ ] 07 증분·백필
+- [ ] 09 CDC (Debezium)
 - [ ] 08 캡스톤: 파이프라인 완성
 - [ ] 08 캡스톤: 데이터 1억 행 이상으로 실행, 튜닝 전후 표
 - [ ] 08 캡스톤: BigQuery 비교, 회고 글
@@ -57,6 +59,7 @@ BigQuery·dbt·Airflow 로 데이터 일을 해 온 사람이 **Hadoop Ecosystem
                 │ HiveServer2 (beeline)       ← Hive SQL                  │
                 │ Spark master + worker x2    ← 분산 처리 (dbt 변환 역할)  │
                 │ Trino                       ← 대화형 MPP SQL (BQ 콘솔 역할) │
+                │ Postgres → Debezium → Kafka ← CDC (Datastream·Pub/Sub 역할) │
                 └─────────────────────────────────────────────────────────┘
 ```
 
@@ -67,6 +70,7 @@ BigQuery·dbt·Airflow 로 데이터 일을 해 온 사람이 **Hadoop Ecosystem
 | Spark (standalone) | 3.5.6 | Master http://localhost:8080 · 실행 중 앱 http://localhost:4040 · History http://localhost:18080 |
 | Iceberg | 1.9.2 | (Spark·Trino 안에서 사용) |
 | Trino | 476 | http://localhost:8081 |
+| Kafka (KRaft) / Debezium | 3.9.1 / 2.7.3 | Kafka Connect REST http://localhost:8083 |
 
 전부 띄우면 대기 상태에서 메모리 약 5.5GB, 잡 실행 중 7~9GB를 씁니다. 모듈별로 필요한 것만 켜는 방법은 [00 환경 준비](modules/00-setup/)에 있습니다.
 

@@ -25,7 +25,9 @@
 | Hive (HiveServer2) | SQL → 배치 잡으로 실행 | BigQuery (배치 쿼리) | 느림, 지금은 메타스토어 역할이 더 큼 |
 | Trino / Presto | 대화형 MPP SQL, 여러 저장소 연결 | BigQuery 대화형 쿼리, BigQuery Omni | 메모리 파이프라인, 장애 시 쿼리 재시작 |
 | Impala | Hadoop 위 대화형 MPP SQL | BigQuery 대화형 쿼리 | Cloudera 계열에서 주로 사용 |
-| Kafka | 이벤트 스트림 | Pub/Sub | |
+| Kafka | 이벤트 스트림 (재처리 가능한 로그) | Pub/Sub | 보관 기간 동안 처음부터 다시 읽을 수 있음 |
+| Debezium | DB 변경 로그 → Kafka (CDC) | Datastream | 커넥터·slot 을 직접 운영 |
+| Spark Structured Streaming | 마이크로 배치 스트림 처리 | Dataflow | 체크포인트로 이어서 처리 |
 | Airflow | 오케스트레이션 | Cloud Composer | |
 
 ## 실행 단위

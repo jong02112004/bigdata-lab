@@ -40,15 +40,16 @@ docker compose up -d
 docker compose --profile spark up -d                 # Spark
 docker compose --profile spark --profile trino up -d # Spark + Trino
 docker compose --profile yarn --profile hive up -d   # YARN + HiveServer2
+docker compose --profile spark --profile cdc up -d   # Spark + CDC(Postgres, Kafka, Debezium)
 
 # 상태 확인
 docker compose --profile yarn --profile hive --profile spark --profile trino ps
 
 # 끄기 (데이터는 볼륨에 남음)
-docker compose --profile yarn --profile hive --profile spark --profile trino --profile multi stop
+docker compose --profile yarn --profile hive --profile spark --profile trino --profile multi --profile cdc stop
 
 # 완전히 지우고 처음부터 (HDFS 데이터, 메타스토어까지 삭제)
-docker compose --profile yarn --profile hive --profile spark --profile trino --profile multi down -v
+docker compose --profile yarn --profile hive --profile spark --profile trino --profile multi --profile cdc down -v
 ```
 
 자주 쓰니 `~/.bashrc` 에 별칭을 걸어 두면 편합니다.

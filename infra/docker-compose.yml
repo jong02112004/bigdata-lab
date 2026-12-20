@@ -6,6 +6,7 @@
 #   --profile hive   : hiveserver2                       (모듈 02)
 #   --profile spark  : spark-master, spark-worker x2, spark-history (모듈 03~05, 08)
 #   --profile trino  : trino                             (모듈 06, 08)
+#   --profile cdc    : source-db, kafka, connect(Debezium) (모듈 09)
 
 name: bigdatalab
 
@@ -32,7 +33,8 @@ services:
       - namenode:/hadoop
       - ../data:/data             # 로컬 data/ 폴더를 컨테이너 /data로
     healthcheck:
-      test: ["CMD", "hdfs", "dfsadmin", "-safemode", "get"]
+      # 재시작 직후 NameNode 는 safe mode(읽기 전용)로 잠깐 머뭅니다. 꺼진 뒤에 healthy.
+      test: ["CMD-SHELL", "hdfs dfsadmin -safemode get | grep -q OFF"]
       interval: 10s
       retries: 20
 
@@ -62,8 +64,9 @@ services:
       - bash
       - -c
       - >-
-        hdfs dfs -mkdir -p /spark-logs /user/hive/warehouse /user/iceberg/warehouse /raw /tmp &&
-        hdfs dfs -chmod -R 777 /spark-logs /user /raw /tmp &&
+        hdfs dfsadmin -safemode wait &&
+        hdfs dfs -mkdir -p /spark-logs /user/hive/warehouse /user/iceberg/warehouse /raw /tmp /checkpoints &&
+        hdfs dfs -chmod 777 /spark-logs /user /user/hive /user/hive/warehouse /user/iceberg /user/iceberg/warehouse /raw /tmp /checkpoints &&
         echo "HDFS 폴더 준비 완료"
     restart: "no"
     depends_on:
@@ -191,6 +194,67 @@ services:
       - ../project:/project:ro
     networks: [lab]
     depends_on: [hive-metastore]
+
+  # ---------- CDC: 원천 DB -> Debezium -> Kafka (모듈 09) ----------
+  source-db:
+    image: postgres:16
+    profiles: ["cdc"]
+    hostname: source-db
+    # Debezium 은 Postgres 의 WAL(변경 로그)을 논리 복제로 읽습니다 -> wal_level=logical 필요
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_replication_slots=4", "-c", "max_wal_senders=4"]
+    environment:
+      POSTGRES_DB: shop
+      POSTGRES_USER: shop
+      POSTGRES_PASSWORD: shop
+    volumes:
+      - ./cdc/source-init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - ../modules:/modules:ro
+    ports: ["5433:5432"]
+    networks: [lab]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shop -d shop"]
+      interval: 5s
+      retries: 20
+
+  kafka:
+    image: apache/kafka:3.9.1
+    profiles: ["cdc"]
+    hostname: kafka
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_NUM_PARTITIONS: 3
+      KAFKA_HEAP_OPTS: "-Xmx512m -Xms512m"
+    networks: [lab]
+
+  connect:
+    # Debezium 2.7 이 Docker Hub 에 올라온 마지막 버전입니다 (3.x 는 quay.io/debezium/connect)
+    image: debezium/connect:2.7.3.Final
+    profiles: ["cdc"]
+    hostname: connect
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9092
+      GROUP_ID: connect-cluster
+      CONFIG_STORAGE_TOPIC: _connect_configs
+      OFFSET_STORAGE_TOPIC: _connect_offsets
+      STATUS_STORAGE_TOPIC: _connect_status
+      HEAP_OPTS: "-Xmx512m -Xms256m"
+    volumes:
+      - ./cdc:/cdc:ro
+    ports: ["8083:8083"]                    # Kafka Connect REST API
+    networks: [lab]
+    depends_on:
+      kafka: {condition: service_started}
+      source-db: {condition: service_healthy}
 
 networks:
   lab:
